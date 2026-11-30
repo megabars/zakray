@@ -13,7 +13,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>0.1</string>
 	<key>CFBundleVersion</key>
-	<string>3</string>
+	<string>4</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSMultipleInstancesProhibited</key>
@@ -23,6 +23,6 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSScreenCaptureUsageDescription</key>
-	<string>Для предпросмотра виртуального монитора ZaKray вместе с курсором.</string>
+	<string>ZaKray передаёт изображение виртуального монитора и курсор на выбранный вами компьютер Windows.</string>
 </dict>
 </plist>

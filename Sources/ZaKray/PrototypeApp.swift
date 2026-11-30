@@ -6,173 +6,128 @@ import VirtualDisplayBridge
 
 @MainActor
 final class PrototypeApp: NSObject, NSApplicationDelegate {
-    private let capture = PreviewCapture()
-    private lazy var connectionBar = ConnectionBar(capture: capture)
+    @MainActor private final class Attempt {
+        let ip: String
+        let sender = LANSender()
+        let capture = DisplayCapture()
+        var code: String?
+        var monitor: SSDisplay?
+        var startup: Task<Void, Never>?
+
+        init(ip: String) { self.ip = ip }
+    }
+
+    private let panel = ConnectionPanel()
     private let log = Logger(subsystem: "local.zakray.prototype", category: "session")
-    private var display: SSDisplay?
-    private var sessionID = UUID()
+    private var active: Attempt?
+    private var teardown: Task<Void, Never>?
     private var terminating = false
-    private var waitingForAccess = false
     private var retryOnReturn = false
     private var permissionWatch: Task<Void, Never>?
     private var window: NSWindow!
-    private let message = NSTextField(wrappingLabelWithString: "")
-    private let hint = NSTextField(wrappingLabelWithString: "")
-    private let retry = NSButton(title: "Повторить", target: nil, action: nil)
-    private let privacy = NSButton(title: "Разрешить запись экрана…", target: nil, action: nil)
-    private let restart = NSButton(title: "Перезапустить", target: nil, action: nil)
-    private let arrangement = NSButton(title: "Настройки дисплеев…", target: nil, action: nil)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenu()
-        let root = NSView()
-        let preview = capture.view
-        let stage = NSView()
-        stage.wantsLayer = true
-        stage.layer?.backgroundColor = NSColor.black.cgColor
-        stage.addSubview(preview)
-
-        message.textColor = .white
-        message.font = .systemFont(ofSize: 16, weight: .medium)
-        message.alignment = .center
-        stage.addSubview(message)
-
-        retry.target = self
-        retry.action = #selector(start)
-        privacy.target = self
-        privacy.action = #selector(openPrivacy)
-        restart.target = self
-        restart.action = #selector(relaunch)
-        arrangement.target = self
-        arrangement.action = #selector(openArrangement)
-        hint.font = .systemFont(ofSize: 12)
-        hint.textColor = .secondaryLabelColor
-        let controls = NSStackView(views: [retry, privacy, restart, arrangement])
-        controls.spacing = 8
-        let footer = NSStackView(views: [hint, controls])
-        footer.orientation = .horizontal
-        footer.spacing = 12
-        root.addSubview(stage)
-        let panel = NSStackView(views: [connectionBar, footer])
-        panel.orientation = .vertical
-        panel.alignment = .leading
-        panel.spacing = 7
-        root.addSubview(panel)
-        for view in [stage, preview, message, panel] {
-            view.translatesAutoresizingMaskIntoConstraints = false
+        panel.address.target = self
+        panel.address.action = #selector(connect)
+        let buttons: [(NSButton, Selector)] = [
+            (panel.connect, #selector(connect)), (panel.approve, #selector(approve)),
+            (panel.cancel, #selector(cancel)), (panel.privacy, #selector(openPrivacy)),
+            (panel.restart, #selector(relaunch)), (panel.retry, #selector(retryPermission)),
+            (panel.arrangement, #selector(openArrangement))
+        ]
+        for (button, action) in buttons {
+            button.target = self
+            button.action = action
         }
-        NSLayoutConstraint.activate([
-            stage.topAnchor.constraint(equalTo: root.topAnchor),
-            stage.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            stage.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            preview.topAnchor.constraint(equalTo: stage.topAnchor),
-            preview.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
-            preview.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
-            preview.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
-            message.centerXAnchor.constraint(equalTo: stage.centerXAnchor),
-            message.centerYAnchor.constraint(equalTo: stage.centerYAnchor),
-            message.widthAnchor.constraint(lessThanOrEqualTo: stage.widthAnchor, constant: -48),
-            panel.topAnchor.constraint(equalTo: stage.bottomAnchor, constant: 10),
-            panel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
-            panel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
-            panel.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10)
-        ])
-
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 864, height: 530),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                          backing: .buffered, defer: false)
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 128),
+                          styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "ZaKray"
-        window.contentMinSize = NSSize(width: 570, height: 330)
-        window.contentView = root
+        window.contentView = panel
+        window.initialFirstResponder = panel.address
         window.isReleasedWhenClosed = false
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        // The window exists on the physical desktop before the virtual screen appears.
-        start()
     }
 
-    @objc private func start() {
-        guard !terminating, display == nil else { return }
-        waitingForAccess = false
-        retryOnReturn = false
+    @objc private func connect() {
+        guard active == nil, teardown == nil, !terminating else { return }
+        let ip = panel.address.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !ip.isEmpty else { window.makeFirstResponder(panel.address); return }
+        let attempt = Attempt(ip: ip)
+        active = attempt
+        panel.show(.connecting, "Подключение к " + ip + "…")
+        attempt.sender.connect(ip: ip, onCode: { [weak self, weak attempt] code in
+            guard let self, let attempt, self.active === attempt else { return }
+            attempt.code = code
+            self.panel.show(.pairing, "Сверьте код на ПК: " + code)
+        }, onReady: { [weak self, weak attempt] in
+            guard let self, let attempt, self.active === attempt else { return }
+            UserDefaults.standard.set(ip, forKey: "receiverAddress")
+            self.startDisplay(attempt)
+        }, onEnd: { [weak self, weak attempt] reason in
+            if let attempt { self?.finish(attempt, reason: reason) }
+        })
+    }
+
+    @objc private func approve() {
+        guard let attempt = active, let code = attempt.code else { return }
+        panel.show(.connecting, "Код " + code + " · Ожидание подтверждения ПК…")
+        attempt.sender.confirm(code: code)
+    }
+
+    private func startDisplay(_ attempt: Attempt) {
         permissionWatch?.cancel()
         permissionWatch = nil
-        let id = UUID()
-        sessionID = id
-        setStatus("Проверяем доступ к записи экрана…")
-
-        Task { [self] in
-            guard sessionID == id else { return }
+        retryOnReturn = false
+        panel.show(.preparing, "Подготовка дисплея…")
+        attempt.startup = Task { [self, attempt] in
             do {
-                // Ask the API used by the preview. It may already have access even when
-                // the separate CoreGraphics preflight still reports the previous state.
+                try Task.checkCancellation()
                 _ = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-                guard sessionID == id, !terminating else { return }
-                setStatus("Подготовка предпросмотра…")
+                try Task.checkCancellation()
                 let monitor = try SSDisplay.create()
-                display = monitor
-                log.notice("Virtual display created, ID \(monitor.displayID, privacy: .public)")
+                attempt.monitor = monitor
                 try await ExtendedDesktop.wait(for: monitor.displayID)
-                guard sessionID == id, !terminating else { return }
-                try await capture.start(displayID: monitor.displayID) { [weak self] error in
-                    Task { @MainActor in await self?.failed(error, session: id) }
+                try Task.checkCancellation()
+                try await attempt.capture.start(displayID: monitor.displayID, sender: attempt.sender) {
+                    [weak self, weak attempt] error in
+                    if let attempt { self?.finish(attempt, reason: error.localizedDescription) }
                 }
-                guard sessionID == id else { return }
-                setStatus("", details: "Перетащите окно Mac через край экрана в сторону ZaKray.")
-                window.subtitle = "1920 × 1080"
+                guard active === attempt else { return }
+                panel.show(.streaming, "Дисплей 1920 × 1080 подключён к " + attempt.ip)
             } catch {
-                await failed(error, session: id)
-            }
-        }
-    }
-
-    private func failed(_ error: Error, session id: UUID) async {
-        guard sessionID == id else { return }
-        sessionID = UUID()
-        connectionBar.finish()
-        await capture.stop()
-        display?.invalidate()
-        display = nil
-        log.error("Session ended: \(error.localizedDescription, privacy: .public)")
-        let failure = error as NSError
-        if failure.domain == SCStreamErrorDomain && failure.code == SCStreamError.Code.userDeclined.rawValue {
-            waitingForAccess = true
-            let path = Bundle.main.bundleURL.path
-            setStatus("Разрешите запись экрана для этой копии приложения:\n\(path)",
-                      details: "Если доступ уже включён, нажмите «Перезапустить».",
-                      canRetry: true, needsPermission: true)
-            // While Settings is in front, only poll the non-prompting permission check.
-            permissionWatch = Task { [weak self] in
-                var previous = CGPreflightScreenCaptureAccess()
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                    guard let self, self.waitingForAccess else { return }
-                    let granted = CGPreflightScreenCaptureAccess()
-                    if granted && !previous {
-                        self.permissionWatch = nil
-                        self.start()
-                        return
-                    }
-                    previous = granted
+                guard active === attempt else { return }
+                let failure = error as NSError
+                if failure.domain == SCStreamErrorDomain && failure.code == SCStreamError.Code.userDeclined.rawValue {
+                    attempt.monitor?.invalidate()
+                    attempt.monitor = nil
+                    waitForPermission(attempt)
+                } else {
+                    finish(attempt, reason: error.localizedDescription)
                 }
             }
-        } else {
-            setStatus(error.localizedDescription, details: "Предпросмотр остановлен.", canRetry: true)
         }
     }
 
-    private func setStatus(_ text: String, details: String = "", canRetry: Bool = false,
-                           needsPermission: Bool = false) {
-        message.stringValue = text
-        message.isHidden = text.isEmpty
-        hint.stringValue = details
-        retry.isHidden = !canRetry
-        privacy.isHidden = !needsPermission
-        restart.isHidden = !needsPermission
-        arrangement.isHidden = display == nil || !text.isEmpty
-        connectionBar.isHidden = arrangement.isHidden
-        window.subtitle = ""
+    private func waitForPermission(_ attempt: Attempt) {
+        panel.show(.permission, "Разрешите запись экрана для " + Bundle.main.bundleURL.path
+                   + ". Если доступ уже включён, перезапустите приложение.")
+        permissionWatch = Task { [weak self, weak attempt] in
+            var previous = CGPreflightScreenCaptureAccess()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard let self, let attempt, self.active === attempt else { return }
+                let granted = CGPreflightScreenCaptureAccess()
+                if granted && !previous { self.retryPermission(); return }
+                previous = granted
+            }
+        }
+    }
+
+    @objc private func retryPermission() {
+        if panel.phase == .permission, let attempt = active { startDisplay(attempt) }
     }
 
     @objc private func openPrivacy() {
@@ -181,7 +136,33 @@ final class PrototypeApp: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        if waitingForAccess && retryOnReturn { start() }
+        if retryOnReturn { retryPermission() }
+    }
+
+    @objc private func cancel() {
+        if let attempt = active { finish(attempt, reason: "Соединение закрыто.") }
+    }
+
+    private func finish(_ attempt: Attempt, reason: String) {
+        guard active === attempt else { return }
+        active = nil
+        retryOnReturn = false
+        permissionWatch?.cancel()
+        permissionWatch = nil
+        attempt.sender.disconnect()
+        attempt.startup?.cancel()
+        panel.show(.closing, "Отключение…")
+        teardown = Task { [self] in
+            // A system permission dialog may still be open. The cancelled task
+            // checks cancellation before creating a monitor when that dialog returns.
+            if attempt.monitor != nil { await attempt.startup?.value }
+            await attempt.capture.stop()
+            attempt.monitor?.invalidate()
+            attempt.monitor = nil
+            log.notice("Session closed")
+            panel.show(.idle, reason)
+            teardown = nil
+        }
     }
 
     @objc private func relaunch() {
@@ -194,7 +175,7 @@ final class PrototypeApp: NSObject, NSApplicationDelegate {
             try helper.run()
             NSApp.terminate(nil)
         } catch {
-            hint.stringValue = "Завершите приложение и откройте его снова из Finder."
+            panel.show(.permission, "Завершите приложение и откройте его снова из Finder.")
         }
     }
 
@@ -211,15 +192,12 @@ final class PrototypeApp: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard active != nil || teardown != nil else { return .terminateNow }
         if terminating { return .terminateLater }
-        guard display != nil else { return .terminateNow }
         terminating = true
-        sessionID = UUID()
-        connectionBar.finish()
+        if let attempt = active { finish(attempt, reason: "") }
         Task {
-            await capture.stop()
-            display?.invalidate()
-            display = nil
+            await teardown?.value
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

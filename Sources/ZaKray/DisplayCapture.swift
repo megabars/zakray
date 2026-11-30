@@ -1,29 +1,17 @@
-import AppKit
-import AVFoundation
+import Foundation
+import CoreMedia
 import OSLog
 import ScreenCaptureKit
 
 @MainActor
-final class PreviewCapture {
-    let view = NSView()
+final class DisplayCapture {
     private var session: Session?
-    private var sendingID: UUID?
 
-    init() {
-        view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor.black.cgColor
-    }
-
-    func start(displayID: CGDirectDisplayID, onFailure: @escaping (Error) -> Void) async throws {
+    func start(displayID: CGDirectDisplayID, sender: LANSender, onFailure: @escaping (Error) -> Void) async throws {
         guard session == nil else { throw CaptureError.alreadyActive }
         try Task.checkCancellation()
         let current = Session()
         session = current
-        let layer = current.layer
-        layer.frame = view.bounds
-        layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-        layer.videoGravity = .resizeAspect
-        view.layer?.addSublayer(layer)
 
         let startup = Task { [current] in
             let display = try await Self.findDisplay(displayID)
@@ -37,7 +25,7 @@ final class PreviewCapture {
             config.showsCursor = true
             config.capturesAudio = false
 
-            let output = PreviewOutput(renderer: layer.sampleBufferRenderer) { [weak current] error in
+            let output = try CaptureOutput(sender: sender) { [weak current] error in
                 guard let current, current.shutdown == nil else { return }
                 current.failure = error
                 if let callback = current.onFailure {
@@ -46,8 +34,8 @@ final class PreviewCapture {
                 }
             }
             let stream = SCStream(filter: filter, configuration: config, delegate: output)
-            try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: output.queue)
             current.output = output
+            try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: output.queue)
             current.stream = stream
             try await stream.startCapture()
             current.started = true
@@ -70,38 +58,14 @@ final class PreviewCapture {
         }
     }
 
-    func startSending(_ sender: LANSender, onError: @escaping (String) -> Void) {
-        stopSending()
-        guard let current = session, current.started, current.shutdown == nil, let output = current.output else {
-            onError("Дисплей для передачи ещё не готов.")
-            return
-        }
-        let id = UUID()
-        sendingID = id
-        output.startSending(sender) { [weak self] message in
-            Task { @MainActor in
-                guard let self, self.sendingID == id else { return }
-                self.stopSending()
-                onError(message)
-            }
-        }
-    }
-
-    func stopSending() {
-        sendingID = nil
-        session?.output?.stopSending()
-    }
-
     func stop() async {
         guard let current = session else { return }
-        stopSending()
         if let shutdown = current.shutdown {
             await shutdown.value
             return
         }
         current.startup?.cancel()
         current.onFailure = nil
-        current.layer.removeFromSuperlayer()
         let shutdown = Task {
             // A stop during startCapture must wait until ScreenCaptureKit has finished starting.
             _ = await current.startup?.result
@@ -109,6 +73,7 @@ final class PreviewCapture {
                 if current.started { try? await stream.stopCapture() }
                 try? stream.removeStreamOutput(output, type: .screen)
             }
+            current.output?.stop()
             session = nil
         }
         current.shutdown = shutdown
@@ -128,47 +93,32 @@ final class PreviewCapture {
     }
 
     @MainActor private final class Session {
-        let layer = AVSampleBufferDisplayLayer()
         var startup: Task<Void, Error>?
         var shutdown: Task<Void, Never>?
         var stream: SCStream?
-        var output: PreviewOutput?
+        var output: CaptureOutput?
         var started = false
         var failure: Error?
         var onFailure: ((Error) -> Void)?
     }
 }
 
-private final class PreviewOutput: NSObject, SCStreamOutput, SCStreamDelegate {
+private final class CaptureOutput: NSObject, SCStreamOutput, SCStreamDelegate {
     let queue = DispatchQueue(label: "local.zakray.prototype.frames", qos: .userInteractive)
-    private let renderer: AVSampleBufferVideoRenderer
-    private let onStop: @MainActor (Error) -> Void
+    private let onFailure: @MainActor (Error) -> Void
+    private let encoder: H264Encoder
     private var loggedFirstFrame = false
-    private var latest: (image: CVPixelBuffer, pts: CMTime)?
-    private var encoder: H264Encoder?
 
-    init(renderer: AVSampleBufferVideoRenderer, onStop: @escaping @MainActor (Error) -> Void) {
-        self.renderer = renderer
-        self.onStop = onStop
-    }
-
-    func startSending(_ sender: LANSender, onError: @escaping (String) -> Void) {
-        queue.async { [self] in
-            do {
-                let encoder = try H264Encoder(queue: queue, transmit: sender.send, onError: onError)
-                self.encoder = encoder
-                if let latest { encoder.offer(latest.image, at: latest.pts) }
-            } catch {
-                onError(error.localizedDescription)
-            }
+    init(sender: LANSender, onFailure: @escaping @MainActor (Error) -> Void) throws {
+        self.onFailure = onFailure
+        // The encoder must accept the first screen sample even on a completely still desktop.
+        encoder = try H264Encoder(queue: queue, transmit: sender.send) { message in
+            Task { @MainActor in onFailure(CaptureError.encoder(message)) }
         }
     }
 
-    func stopSending() {
-        queue.async { [self] in
-            encoder?.stop()
-            encoder = nil
-        }
+    func stop() {
+        queue.sync { encoder.stop() }
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -179,13 +129,7 @@ private final class PreviewOutput: NSObject, SCStreamOutput, SCStreamDelegate {
               status == SCFrameStatus.complete.rawValue || status == SCFrameStatus.started.rawValue
         else { return }
 
-        // A static desktop can stop producing complete frames before the LAN peer is ready.
-        latest = (image, sampleBuffer.presentationTimeStamp)
-        encoder?.offer(image, at: sampleBuffer.presentationTimeStamp)
-        if renderer.status == .failed || renderer.requiresFlushToResumeDecoding { renderer.flush() }
-        guard renderer.isReadyForMoreMediaData else { return }
-        sampleBuffer.sampleAttachments[0][.displayImmediately] = true
-        renderer.enqueue(sampleBuffer)
+        encoder.offer(image, at: sampleBuffer.presentationTimeStamp)
         if !loggedFirstFrame && status == SCFrameStatus.complete.rawValue {
             loggedFirstFrame = true
             let logger = Logger(subsystem: "local.zakray.prototype", category: "capture")
@@ -196,17 +140,19 @@ private final class PreviewOutput: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        Task { @MainActor in onStop(error) }
+        Task { @MainActor in onFailure(error) }
     }
 }
 
 private enum CaptureError: LocalizedError {
     case alreadyActive
+    case encoder(String)
     case displayUnavailable(CGDirectDisplayID)
 
     var errorDescription: String? {
         switch self {
-        case .alreadyActive: return "Предпросмотр уже запущен."
+        case .alreadyActive: return "Захват дисплея уже запущен."
+        case .encoder(let message): return message
         case .displayUnavailable(let id): return "ScreenCaptureKit не обнаружил виртуальный дисплей \(id)."
         }
     }
