@@ -191,7 +191,7 @@ private final class PreviewOutput: NSObject, SCStreamOutput, SCStreamDelegate {
             let logger = Logger(subsystem: "local.zakray.prototype", category: "capture")
             let width = CVPixelBufferGetWidth(image)
             let height = CVPixelBufferGetHeight(image)
-            logger.info("First complete frame \(width, privacy: .public) × \(height, privacy: .public)")
+            logger.notice("First complete frame \(width, privacy: .public) × \(height, privacy: .public)")
         }
     }
 

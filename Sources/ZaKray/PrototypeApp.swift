@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import OSLog
+import ScreenCaptureKit
 import VirtualDisplayBridge
 
 @MainActor
@@ -11,11 +12,15 @@ final class PrototypeApp: NSObject, NSApplicationDelegate {
     private var display: SSDisplay?
     private var sessionID = UUID()
     private var terminating = false
+    private var waitingForAccess = false
+    private var retryOnReturn = false
+    private var permissionWatch: Task<Void, Never>?
     private var window: NSWindow!
     private let message = NSTextField(wrappingLabelWithString: "")
     private let hint = NSTextField(wrappingLabelWithString: "")
     private let retry = NSButton(title: "Повторить", target: nil, action: nil)
     private let privacy = NSButton(title: "Разрешить запись экрана…", target: nil, action: nil)
+    private let restart = NSButton(title: "Перезапустить", target: nil, action: nil)
     private let arrangement = NSButton(title: "Настройки дисплеев…", target: nil, action: nil)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -36,11 +41,13 @@ final class PrototypeApp: NSObject, NSApplicationDelegate {
         retry.action = #selector(start)
         privacy.target = self
         privacy.action = #selector(openPrivacy)
+        restart.target = self
+        restart.action = #selector(relaunch)
         arrangement.target = self
         arrangement.action = #selector(openArrangement)
         hint.font = .systemFont(ofSize: 12)
         hint.textColor = .secondaryLabelColor
-        let controls = NSStackView(views: [retry, privacy, arrangement])
+        let controls = NSStackView(views: [retry, privacy, restart, arrangement])
         controls.spacing = 8
         let footer = NSStackView(views: [hint, controls])
         footer.orientation = .horizontal
@@ -86,23 +93,26 @@ final class PrototypeApp: NSObject, NSApplicationDelegate {
     }
 
     @objc private func start() {
+        guard !terminating, display == nil else { return }
+        waitingForAccess = false
+        retryOnReturn = false
+        permissionWatch?.cancel()
+        permissionWatch = nil
         let id = UUID()
         sessionID = id
-        setStatus("Подготовка предпросмотра…")
-        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
-            log.notice("Waiting for screen recording permission")
-            setStatus("Для предпросмотра разрешите ZaKray запись экрана в настройках macOS.",
-                      details: "После выдачи разрешения повторите попытку или перезапустите приложение.",
-                      canRetry: true, needsPermission: true)
-            return
-        }
+        setStatus("Проверяем доступ к записи экрана…")
 
         Task { [self] in
             guard sessionID == id else { return }
             do {
+                // Ask the API used by the preview. It may already have access even when
+                // the separate CoreGraphics preflight still reports the previous state.
+                _ = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+                guard sessionID == id, !terminating else { return }
+                setStatus("Подготовка предпросмотра…")
                 let monitor = try SSDisplay.create()
                 display = monitor
-                log.info("Virtual display created, ID \(monitor.displayID, privacy: .public)")
+                log.notice("Virtual display created, ID \(monitor.displayID, privacy: .public)")
                 try await capture.start(displayID: monitor.displayID) { [weak self] error in
                     Task { @MainActor in await self?.failed(error, session: id) }
                 }
@@ -123,9 +133,31 @@ final class PrototypeApp: NSObject, NSApplicationDelegate {
         display?.invalidate()
         display = nil
         log.error("Session ended: \(error.localizedDescription, privacy: .public)")
-        let needsPermission = !CGPreflightScreenCaptureAccess()
-        setStatus(error.localizedDescription, details: "Предпросмотр остановлен.", canRetry: true,
-                  needsPermission: needsPermission)
+        let failure = error as NSError
+        if failure.domain == SCStreamErrorDomain && failure.code == SCStreamError.Code.userDeclined.rawValue {
+            waitingForAccess = true
+            let path = Bundle.main.bundleURL.path
+            setStatus("Разрешите запись экрана для этой копии приложения:\n\(path)",
+                      details: "Если доступ уже включён, нажмите «Перезапустить».",
+                      canRetry: true, needsPermission: true)
+            // While Settings is in front, only poll the non-prompting permission check.
+            permissionWatch = Task { [weak self] in
+                var previous = CGPreflightScreenCaptureAccess()
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    guard let self, self.waitingForAccess else { return }
+                    let granted = CGPreflightScreenCaptureAccess()
+                    if granted && !previous {
+                        self.permissionWatch = nil
+                        self.start()
+                        return
+                    }
+                    previous = granted
+                }
+            }
+        } else {
+            setStatus(error.localizedDescription, details: "Предпросмотр остановлен.", canRetry: true)
+        }
     }
 
     private func setStatus(_ text: String, details: String = "", canRetry: Bool = false,
@@ -135,13 +167,33 @@ final class PrototypeApp: NSObject, NSApplicationDelegate {
         hint.stringValue = details
         retry.isHidden = !canRetry
         privacy.isHidden = !needsPermission
+        restart.isHidden = !needsPermission
         arrangement.isHidden = display == nil || !text.isEmpty
         connectionBar.isHidden = arrangement.isHidden
         window.subtitle = ""
     }
 
     @objc private func openPrivacy() {
+        retryOnReturn = true
         openSettings("com.apple.preference.security?Privacy_ScreenCapture")
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if waitingForAccess && retryOnReturn { start() }
+    }
+
+    @objc private func relaunch() {
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+        // Wait for this instance to exit so Launch Services opens the same bundle afresh.
+        helper.arguments = ["-c", #"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open "$2""#,
+                            "zakray-relaunch", String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundleURL.path]
+        do {
+            try helper.run()
+            NSApp.terminate(nil)
+        } catch {
+            hint.stringValue = "Завершите приложение и откройте его снова из Finder."
+        }
     }
 
     @objc private func openArrangement() {
