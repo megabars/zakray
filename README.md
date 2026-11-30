@@ -4,10 +4,10 @@ ZaKray добавляет виртуальный монитор 1920 × 1080 к 
 
 ## Скачать тестовую версию
 
-- [ZaKrayReceiver.exe для Windows 10/11 x64](https://github.com/megabars/zakray/releases/download/v0.1.0-alpha.1/ZaKrayReceiver.exe)
-- [ZaKray для Mac с Apple Silicon, macOS 14 или новее (ZIP)](https://github.com/megabars/zakray/releases/download/v0.1.0-alpha.1/ZaKray-macOS-arm64.zip)
+- [ZaKrayReceiver.exe для Windows 10/11 x64](https://github.com/megabars/zakray/releases/download/v0.1.0-alpha.2/ZaKrayReceiver.exe)
+- [ZaKray для Mac с Apple Silicon, macOS 14 или новее (ZIP)](https://github.com/megabars/zakray/releases/download/v0.1.0-alpha.2/ZaKray-macOS-arm64.zip)
 
-Инструкции и список файлов доступны на [странице релиза v0.1.0-alpha.1](https://github.com/megabars/zakray/releases/tag/v0.1.0-alpha.1).
+Инструкции и список файлов доступны на [странице релиза v0.1.0-alpha.2](https://github.com/megabars/zakray/releases/tag/v0.1.0-alpha.2).
 
 ## Запуск прототипа
 
