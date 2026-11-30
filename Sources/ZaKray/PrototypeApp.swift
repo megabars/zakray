@@ -113,6 +113,8 @@ final class PrototypeApp: NSObject, NSApplicationDelegate {
                 let monitor = try SSDisplay.create()
                 display = monitor
                 log.notice("Virtual display created, ID \(monitor.displayID, privacy: .public)")
+                try await ExtendedDesktop.wait(for: monitor.displayID)
+                guard sessionID == id, !terminating else { return }
                 try await capture.start(displayID: monitor.displayID) { [weak self] error in
                     Task { @MainActor in await self?.failed(error, session: id) }
                 }

@@ -119,22 +119,6 @@ static BOOL supports(Class cls, NSArray<NSString *> *selectors) {
     if (!display || ![display applySettings:settings] || display.displayID == kCGNullDirectDisplay) {
         return fail(error, 3, @"macOS не удалось создать дисплей ZaKray с выбранным режимом.");
     }
-    CGDirectDisplayID displayID = display.displayID;
-    if (CGDisplayIsInMirrorSet(displayID)) {
-        CGDisplayConfigRef configuration = NULL;
-        CGError status = CGBeginDisplayConfiguration(&configuration);
-        if (status == kCGErrorSuccess) {
-            status = CGConfigureDisplayMirrorOfDisplay(configuration, displayID, kCGNullDirectDisplay);
-            if (status == kCGErrorSuccess) {
-                status = CGCompleteDisplayConfiguration(configuration, kCGConfigureForSession);
-            } else {
-                CGCancelDisplayConfiguration(configuration);
-            }
-        }
-        if (status != kCGErrorSuccess || CGDisplayIsInMirrorSet(displayID)) {
-            return fail(error, 4, @"Не удалось включить расширенный рабочий стол для ZaKray.");
-        }
-    }
     return [[self alloc] initWithDisplay:display];
 }
 
