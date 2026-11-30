@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>ZaKray</string>
+    <key>CFBundleIdentifier</key><string>local.secondscreen.prototype</string>
+    <key>CFBundleExecutable</key><string>ZaKray</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>0.1</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSMultipleInstancesProhibited</key><true/>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSLocalNetworkUsageDescription</key><string>Для передачи виртуального дисплея на выбранный вами компьютер Windows по локальной сети.</string>
+    <key>NSScreenCaptureUsageDescription</key><string>Для предпросмотра виртуального монитора ZaKray вместе с курсором.</string>
+</dict>
+</plist>
