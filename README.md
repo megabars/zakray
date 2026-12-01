@@ -76,3 +76,7 @@ go build -trimpath -ldflags="-H=windowsgui -s -w" -o ZaKrayReceiver.exe .
 ```
 
 The receiver embeds its interface in the executable. Go is only required to build it.
+
+## License
+
+ZaKray is free for personal, non-commercial use. You can install it on your own devices, build it from source, and modify it privately. Using it for work or including it in a commercial product or service requires a separate written agreement. For licensing inquiries, open an issue in this repository. [Full license](LICENSE) · [Licensing inquiries](https://github.com/megabars/zakray/issues) · [Third-party notices](THIRD-PARTY-NOTICES.md)

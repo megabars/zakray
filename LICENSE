@@ -1,0 +1,44 @@
+ZaKray Personal Use License, version 1.0
+
+Copyright 2026 megabars (https://github.com/megabars).
+
+Scope
+
+This license covers the ZaKray source code, macOS application, Windows
+receiver, and accompanying documentation owned by the copyright holder.
+
+Personal use
+
+The copyright holder grants you, as an individual, a non-exclusive,
+royalty-free license to download, install, and run ZaKray on your devices
+for your own personal, non-commercial purposes. You may study the source,
+build it, make private modifications, and keep backup copies for those
+purposes. Keep the copyright and license notices with your copies.
+
+Commercial use and distribution
+
+Any commercial use requires a separate written agreement with the
+copyright holder. This includes using ZaKray for paid work or business
+operations, selling copies, bundling it with a commercial product, or
+offering it as part of a paid service. Redistributing or sublicensing
+original or modified copies also requires separate written permission,
+subject to the rights described below.
+
+You may share links to the official repository and releases. To request
+commercial terms or distribution rights, contact the maintainer through
+https://github.com/megabars/zakray/issues.
+
+Other rights and components
+
+The copyright holder reserves all rights outside this grant, including
+the right to sell ZaKray and offer it under other terms. Rights granted
+by applicable law and rights to view and fork the public repository under
+GitHub's Terms of Service are preserved. Third-party components remain
+under their respective licenses. See THIRD-PARTY-NOTICES.md.
+
+Warranty and liability
+
+ZaKray is provided as is. To the extent permitted by applicable law, the
+copyright holder disclaims all warranties, including merchantability,
+fitness for a particular purpose, and non-infringement, and shall not be
+liable for damages arising from use of the software.
