@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="240" viewBox="0 0 1000 240" role="img" aria-labelledby="title description">
+  <title id="title">An extended Mac desktop on a Windows PC</title>
+  <desc id="description">A document stays on the MacBook while a code editor appears in a receiver window on the PC. A dashed arrow shows the direction of the stream.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#14282f"/><stop offset="1" stop-color="#11232b"/>
+    </linearGradient>
+    <linearGradient id="desktop" x2="1" y2="1">
+      <stop stop-color="#377779"/><stop offset="1" stop-color="#23464e"/>
+    </linearGradient>
+  </defs>
+  <rect width="1000" height="240" rx="16" fill="url(#background)"/>
+  <g stroke-linejoin="round">
+    <rect x="83" y="46" width="250" height="138" rx="9" stroke="#88a5ab" stroke-width="2" fill="#192d36"/>
+    <rect x="90" y="53" width="236" height="123" rx="4" fill="url(#desktop)"/>
+    <path d="M66 183h284l-12 8H78z" fill="#8ca7ae"/>
+    <rect x="112" y="68" width="133" height="89" rx="5" fill="#f3eedf"/>
+    <path d="M126 85h57m-57 14h101m-101 10h89m-89 10h96m-96 10h56" fill="none" stroke="#718884" stroke-width="3"/>
+    <rect x="635" y="27" width="283" height="153" rx="8" stroke="#88a5ab" stroke-width="2" fill="#182c35"/>
+    <rect x="641" y="33" width="271" height="140" rx="4" fill="#395269"/>
+    <path d="M766 180h22l3 11h20v4h-68v-4h20z" fill="#8ca7ae"/>
+    <rect x="662" y="45" width="229" height="116" rx="5" fill="url(#desktop)"/>
+    <path d="M667 45h219q5 0 5 5v8H662v-8q0-5 5-5" fill="#d0dedb"/>
+    <rect x="687" y="72" width="151" height="73" rx="4" fill="#152a32"/>
+    <path d="M700 86h50m-43 11h63m-56 11h44m-58 11h59" stroke="#91dac5" stroke-width="3" fill="none"/>
+    <path d="M832 119l1 20 5-5 4 8 4-2-4-8 7-1z" fill="#fff" stroke="#1a3033" stroke-width="1.5"/>
+    <path d="M361 112h251" stroke="#8ed8c1" stroke-dasharray="4 7" stroke-width="2"/>
+    <path d="M604 105l9 7-9 7" fill="none" stroke="#8ed8c1" stroke-width="2"/>
+  </g>
+  <g fill="#e1eeec" font-family="system-ui, sans-serif" font-size="17" text-anchor="middle">
+    <text x="208" y="219">MacBook display</text>
+    <text x="776" y="219">Windows receiver</text>
+    <text x="485" y="98" fill="#aee5d5">Local network</text>
+  </g>
+</svg>

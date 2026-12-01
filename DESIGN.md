@@ -1,54 +1,44 @@
-# ZaKray
+# ZaKray architecture
 
-Проект MVP для MacBook с Apple Silicon и двух доступных для проверки ПК, один с Windows 10, другой с Windows 11. На время одного сеанса пользователь выбирает один ПК. Оба устройства находятся в одной локальной сети, подключение возможно через Wi-Fi или Ethernet.
+ZaKray connects one Mac to one Windows receiver on a local network. The Mac owns the extended desktop and handles its keyboard and pointer input. Windows owns the window that displays the video. The receiver can be resized, minimized, or moved to another Windows monitor without changing the Mac display mode.
 
-## Что видит пользователь
+## Session lifecycle
 
-1. Пользователь открывает приёмник на ПК. Приёмник показывает локальные IP-адреса активных сетевых интерфейсов и по кнопке начинает ожидать подключения.
-2. В окне подключения на Mac пользователь вводит IP приёмника. Оба приложения показывают код сверки, привязанный к защищённому соединению. Пользователь сверяет коды и подтверждает соединение на Mac и ПК.
-3. После обоих подтверждений ZaKray проверяет доступ к записи экрана. Если macOS запрашивает разрешение, пользователь выдаёт его. В настройках «Дисплеи» появляется монитор ZaKray с отдельным рабочим столом. Пользователь располагает его слева или справа от встроенного экрана. Трекпад и клавиатура Mac работают обычным образом, включая перемещение курсора через границу и перетаскивание окна между экранами.
-4. На ПК изображение открывается в обычном изменяемом окне. При изменении размера приёмник вписывает кадр с сохранением пропорций и добавляет поля, если они нужны. Геометрия рабочего стола Mac сохраняется. Двойной щелчок по изображению переключает полноэкранный режим на текущем мониторе ПК, Esc возвращает прежний размер и положение окна. Сворачивание и Alt+Tab сохраняют сеанс.
-5. Курсор Mac виден в видеопотоке. Мышь ПК управляет локальным окном. Видеопоток направлен от Mac к ПК, служебные сообщения идут в обе стороны.
+1. **Idle.** The Mac shows the connection controls. The receiver opens its interface on a random loopback port. Clicking **Wait for connection** starts a separate IPv4 listener on TCP port 49152.
+2. **Pairing.** The Mac connects to the address entered by the user. The receiver and Mac each display a code for the TLS connection. Both users must approve the match before video can be sent.
+3. **Display creation.** The Mac checks ScreenCaptureKit access and creates a 1920 × 1080 virtual monitor. It waits for WindowServer to publish an active, separate desktop area. If WindowServer reports a mirror relationship involving the virtual display, ZaKray requests an extended desktop and waits for the change.
+4. **Streaming.** ScreenCaptureKit selects the new display by ID and includes the cursor. VideoToolbox compresses the frames. The receiver decodes them for display in its window.
+5. **Teardown.** On disconnect, a closed receiver, or a terminal error, the Mac stops capture and releases its virtual display. The next session requires a fresh pairing. If capture fails, the error is surfaced in the Mac connection window.
 
-## Приложения
+## Components
 
-| Компонент | Предлагаемая реализация |
-|---|---|
-| macOS | Swift, окно управления подключением. Изолированный модуль Objective-C создаёт виртуальный дисплей и возвращает его идентификатор. ScreenCaptureKit захватывает дисплей по этому идентификатору с включённым курсором. VideoToolbox кодирует H.264 в режиме реального времени. |
-| Windows 10 и 11 | Прототип поставляется одним исполняемым файлом для x64. Служебная часть на Go открывает окно Microsoft Edge в режиме приложения. Встроенный интерфейс получает H.264 через HTTP на loopback, декодирует через WebCodecs и рисует кадр в canvas. При изменении размера окна изображение сохраняет пропорции. |
-| Локальная сеть | Mac открывает исходящее TCP-соединение с TLS на один порт приёмника. Для прототипа используем один поток с сообщениями известной длины и типа. Проверяем совместимость версий, подтверждаем сеанс, затем передаём конфигурацию кодека и видеокадры. |
+| Component | Responsibility |
+| --- | --- |
+| [Mac connection client](Sources/ZaKray/) | AppKit controls, pairing, display lifecycle, ScreenCaptureKit capture, H.264 encoding, and TLS transport. |
+| [Virtual display bridge](Sources/VirtualDisplayBridge/) | A small Objective-C wrapper around the private CoreGraphics virtual display API. It creates the display, exposes its ID, and releases it on teardown. |
+| [Windows receiver](WindowsReceiver/) | A Go executable that accepts one LAN session, handles approval, and serves the embedded interface on loopback. |
+| [Receiver interface](WindowsReceiver/ui/) | An Edge app window uses WebCodecs to decode H.264 and draws frames to a canvas. Scaling preserves the aspect ratio. |
 
-Для первого сеанса выбран режим 1920 × 1080 с целевой частотой 60 кадров/с при движении. Это цель для измерений на реальном оборудовании. При заторах отправитель ограничивает очередь до кодирования и пропускает устаревшие кадры. Задержку при потерях пакетов оцениваем отдельно на Wi-Fi, поскольку TCP ждёт повторной доставки.
+The virtual display bridge depends on private macOS APIs. Compatibility needs checking across macOS updates. A future Mac App Store distribution would require a supported approach to creating the independent display. [Virtual display reference in Chromium](https://chromium.googlesource.com/chromium/src/%2B/12a7862a280dbb36a57c5e6f38c4a21f3c77ea6c/ui/display/mac/test/virtual_display_mac_util.mm) · [Apple App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/#software-requirements)
 
-## Завершение и восстановление
+## Transport and pairing
 
-Отключение на любом устройстве или обнаруженный обрыв связи завершает сеанс. Mac останавливает захват и освобождает виртуальный дисплей. Для следующего подключения пользователь снова подтверждает код на обоих устройствах. Если создать или захватить выбранный дисплей не удалось, Mac освобождает созданные ресурсы и показывает причину.
+The receiver generates an ephemeral self-signed ECDSA certificate at launch. Over TLS 1.2 or later, the Mac sends the protocol identifier `SS01` and a 16-byte random nonce. Both peers compute SHA-256 over the receiver’s DER-encoded certificate followed by the nonce. The first five digest bytes are displayed as ten hexadecimal characters. Comparing this code on the two machines authenticates the connection.
 
-## Установка и будущий Mac App Store
+After the Windows decision byte and the Mac user’s confirmation, the sender can transmit H.264 access units. Each packet starts with a four-byte big-endian payload length and a one-byte keyframe flag. The encoder includes SPS and PPS parameter sets with keyframes. The receiver limits packet size to 8 MiB. Its browser interface accesses control and video endpoints through a token-authenticated local HTTP connection.
 
-Для прямой установки MVP предлагаем проверить закрытый CoreGraphics API `CGVirtualDisplay` на целевом MacBook. Код создания дисплея отделён от захвата, кодирования, сети и интерфейса. Граница модуля состоит из операций создания дисплея заданного размера, получения его идентификатора и освобождения. Так обновление macOS, затронувшее частный API, можно диагностировать отдельно. [Пример использования в Chromium](https://chromium.googlesource.com/chromium/src/%2B/12a7862a280dbb36a57c5e6f38c4a21f3c77ea6c/ui/display/mac/test/virtual_display_mac_util.mm)
+## Frame handling
 
-Пункт 2.5.1 App Review Guidelines требует публичных API. Для публикации потребуется найти и проверить разрешённый способ создания отдельного дисплея в пользовательской сессии macOS. Возможность такой замены остаётся открытым вопросом. [Требования Apple](https://developer.apple.com/app-store/review/guidelines/#software-requirements)
+The encoder targets 60 fps during motion, using H.264 Baseline with a target average bitrate of 14 Mbit/s. When a network write is outstanding, the encoder keeps the latest pending raw input. Replacing pending raw frames bounds the backlog while preserving the dependencies between frames that have already been encoded. TCP retransmission can still increase latency on a lossy Wi-Fi link. [Capture implementation](Sources/ZaKray/DisplayCapture.swift) · [Encoder](Sources/ZaKray/H264Encoder.swift)
 
-## Проверка прототипа
+## Hardware verification
 
-1. **До подключения.** Открыть ZaKray на Mac и проверить доступность поля IP. Отклонить запрос подключения на ПК. В списке дисплеев macOS должен остаться исходный набор экранов.
-2. **Полный сеанс по Ethernet.** На каждом из двух ПК проверить подтверждение по коду, появление виртуального монитора и первый кадр. Перетащить окно редактора на виртуальный монитор, проверить курсор, изменение размера окна приёмника, полный экран, сворачивание и возврат в сеанс. После отключения проверить, что дисплей удалён и окно редактора доступно на Mac.
-3. **Работа по Wi-Fi.** На обоих ПК проверить читаемость мелкого текста при масштабе 1:1, плавность прокрутки и задержку движения указателя. Записать разрешение, фактическую частоту кадров и задержку на каждой конфигурации.
-4. **Сбои.** Проверить отказ в разрешении на захват, недоступный IP, закрытие приёмника, краткий и длительный обрыв сети, сон и пробуждение Mac. После завершения сеанса в системе не должно оставаться виртуального монитора.
+| Scenario | Expected observation |
+| --- | --- |
+| Launch, cancel, or reject pairing | The original set of macOS displays is preserved. |
+| Pair over Ethernet | The new display appears after approval. A window dragged across its edge and the Mac cursor are visible on the PC. |
+| Resize, maximize, or switch apps on Windows | The receiver scales the picture. The virtual display keeps its resolution and the session survives Alt+Tab. |
+| Run over Wi-Fi | Check small text at 1:1 scale, scrolling, cursor latency, and effective frame rate. Record the network and decoder used. |
+| Deny capture, close the receiver, interrupt the network, or sleep the Mac | Check error feedback, cleanup of the virtual display, and the ability to pair again. |
 
-Справочные материалы для реализации — [ScreenCaptureKit](https://developer.apple.com/documentation/screencapturekit), [отображение курсора](https://developer.apple.com/documentation/screencapturekit/scstreamconfiguration/showscursor), [декодер H.264 для Windows](https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-decoder).
-
-## Сборка приложения Mac
-
-На macOS 14 или новее запустите `./script/build_and_run.sh` из папки проекта с установленными Xcode Command Line Tools. После сборки приложение доступно в `dist/ZaKray.app`. Для последующих запусков на том же Mac можно открывать его из Finder.
-
-## Запуск сетевого прототипа
-
-1. Скопируйте `dist/ZaKrayReceiver.exe` на ПК с Windows x64 и современным Microsoft Edge. Запустите файл и нажмите «Ожидать подключения». При запросе брандмауэра разрешите приложению входящие подключения для вашей частной сети. Приёмник использует TCP-порт 49152.
-2. Откройте обновлённое приложение Mac. Введите IPv4-адрес, который показывает приёмник для общей сети Wi-Fi или Ethernet, и нажмите «Подключиться». При запросе macOS разрешите доступ к локальной сети.
-3. Сравните десятизначный шестнадцатеричный код на обеих машинах. При совпадении подтвердите его в обоих окнах. При запросе macOS разрешите запись экрана. Если macOS предложит перезапустить приложение, согласитесь и повторите подключение.
-4. Перетащите окно Mac на виртуальный дисплей. Проверьте курсор, мелкий текст и прокрутку. Двойной щелчок по изображению на ПК включает полный экран, Esc возвращает оконный режим.
-5. Отключите сеанс. При следующем подключении монитор появится после новой сверки кода.
-
-Для повторной сборки приёмника из каталога `WindowsReceiver` на Mac с установленным Go выполните `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-H=windowsgui -s -w" -o ../dist/ZaKrayReceiver.exe .`.
+For setup, downloads, and build commands, see the [README](README.md).
